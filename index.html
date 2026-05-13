@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Vint 1-4 words check</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Noto Sans JP', sans-serif;
+            background-color: #faf9f6; 
+            color: #333333;
+            overflow: hidden; /* スクロールを完全に防ぐ */
+            touch-action: none; /* スマホでのスワイプによる画面移動やズームを防止 */
+            overscroll-behavior-y: none;
+        }
+        
+        /* 単語が小さくなって消えるCSSアニメーション */
+        @keyframes shrinkAndDisappear {
+            0% { 
+                transform: translate(-50%, -50%) scale(1.5);
+                opacity: 0;
+            }
+            10% {
+                transform: translate(-50%, -50%) scale(1.2);
+                opacity: 1;
+            }
+            70% {
+                transform: translate(-50%, -50%) scale(0.7);
+                opacity: 1;
+                color: #57534e; /* stone-600 */
+                border-color: #a8a29e; /* stone-400 */
+            }
+            90% {
+                transform: translate(-50%, -50%) scale(0.3);
+                opacity: 0.5;
+            }
+            100% { 
+                transform: translate(-50%, -50%) scale(0);
+                opacity: 0; /* 消える */
+            }
+        }
+
+        .shrinking-word {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            animation: shrinkAndDisappear 2s linear forwards;
+            white-space: nowrap;
+            transition: color 0.2s, border-color 0.2s;
+        }
+
+        /* アニメーション停止用のクラス */
+        .paused {
+            animation-play-state: paused;
+        }
+
+        .choice-btn {
+            transition: all 0.1s;
+        }
+        .choice-btn:active {
+            transform: scale(0.96);
+        }
+
+        #feedback-overlay {
+            transition: opacity 0.2s ease-in-out;
+        }
+        
+        /* ライフの縦文字用 */
+        .vertical-text {
+            writing-mode: vertical-lr;
+            text-orientation: upright;
+        }
+    </style>
+</head>
+<body class="antialiased h-screen w-screen flex flex-col items-center justify-center p-2 sm:p-4 box-border">
+
+    <!-- ヘッダー (ゲーム中は非表示にしてスペースを確保) -->
+    <header id="main-header" class="text-center w-full max-w-2xl mb-4 shrink-0">
+        <h1 class="text-2xl sm:text-3xl font-extrabold text-stone-800 tracking-tight">Vint 1-4 words check</h1>
+        <p class="text-stone-500 mt-1 text-xs sm:text-sm">単語が2秒で小さくなって消える前に意味を選ぼう！</p>
+    </header>
+
+    <!-- スタート画面 -->
+    <div id="start-screen" class="w-full max-w-md bg-white rounded-2xl shadow-md border border-stone-200 p-6 sm:p-8 text-center shrink-0">
+        <div class="text-5xl mb-4">⏳</div>
+        <h2 class="text-xl font-bold text-stone-800 mb-4">ルール説明</h2>
+        <ul class="text-left text-stone-600 space-y-2 mb-6 text-sm bg-stone-50 p-4 rounded-lg">
+            <li>⏳ 英単語が徐々に小さくなり、<strong>2秒</strong>で消滅します。</li>
+            <li>✅ 正解すると<strong>偏差値が1</strong>上がります。</li>
+            <li>❌ <strong>不正解</strong> または <strong>消滅</strong> するとライフが1つ減ります。</li>
+            <li>💡 間違えた場合は<strong>正解</strong>が表示されます。</li>
+            <li>💔 ライフが0になるとゲームオーバーです。</li>
+        </ul>
+        <button onclick="startGame()" class="w-full bg-stone-800 hover:bg-stone-700 text-white font-bold py-4 rounded-xl shadow transition-colors text-lg">
+            ゲームスタート
+        </button>
+    </div>
+
+    <!-- ゲーム画面 (初期非表示) -->
+    <!-- h-full と flex-grow で画面全体を使い切り、スクロールをなくす -->
+    <div id="game-screen" class="hidden w-full max-w-2xl h-full flex flex-row gap-2">
+        
+        <!-- 左側：メインエリア -->
+        <div class="flex flex-col flex-grow h-full">
+            <!-- 偏差値表示 -->
+            <div class="flex justify-end items-center bg-white px-4 py-2 rounded-xl shadow-sm border border-stone-200 shrink-0 mb-2">
+                <div class="flex items-center gap-3">
+                    <span class="text-xs text-stone-500 font-bold uppercase tracking-wider">偏差値</span>
+                    <span class="text-3xl font-extrabold text-blue-600" id="score-display">0</span>
+                </div>
+            </div>
+
+            <!-- 落下エリア (残りの高さをすべて使う) -->
+            <div id="drop-area" class="relative w-full flex-grow bg-stone-100 rounded-xl border-2 border-stone-200 overflow-hidden shadow-inner flex items-center justify-center">
+                <!-- 小さくなる単語 -->
+                <div id="falling-word-container" class="hidden shrinking-word bg-white border-2 border-stone-800 text-stone-800 font-bold text-xl sm:text-2xl px-6 py-2 rounded-full shadow-lg z-10">
+                    word
+                </div>
+                
+                <!-- 正誤フィードバック表示 -->
+                <div id="feedback-overlay" class="absolute inset-0 flex flex-col items-center justify-center bg-white/90 opacity-0 pointer-events-none z-20">
+                    <span id="feedback-text" class="text-7xl font-black drop-shadow-md"></span>
+                    <span id="feedback-correct-answer" class="text-lg sm:text-xl font-bold text-red-600 mt-2 opacity-0 drop-shadow-sm text-center px-4"></span>
+                </div>
+            </div>
+
+            <!-- 選択肢ボタンエリア (高さを固定し、2行2列のグリッドに) -->
+            <div class="grid grid-cols-2 grid-rows-2 gap-2 mt-2 shrink-0 h-[140px] sm:h-[160px]" id="choices-container">
+                <!-- JSで生成 -->
+            </div>
+        </div>
+
+        <!-- 右側：ライフエリア (縦に配置) -->
+        <div class="w-12 sm:w-16 flex flex-col items-center py-4 bg-white rounded-xl shadow-sm border border-stone-200 shrink-0">
+            <span class="text-[10px] sm:text-xs text-stone-500 font-bold uppercase tracking-wider vertical-text mb-4">LIFE</span>
+            <!-- ライフを縦に並べるコンテナ -->
+            <div id="lives-display" class="flex flex-col gap-2 text-xl sm:text-2xl">
+                <!-- JSでハートを追加 -->
+            </div>
+        </div>
+
+    </div>
+
+    <!-- 結果画面 (初期非表示) -->
+    <div id="result-screen" class="hidden w-full max-w-md bg-white rounded-2xl shadow-md border border-stone-200 p-8 text-center shrink-0">
+        <h2 id="result-title" class="text-3xl font-extrabold text-stone-800 mb-2">Game Over</h2>
+        <p id="result-message" class="text-stone-500 mb-6">よく頑張りました！</p>
+        
+        <div class="bg-blue-50 p-6 rounded-xl mb-8">
+            <p class="text-sm font-bold text-blue-800 uppercase mb-1">最終偏差値</p>
+            <p class="text-5xl font-black text-blue-600" id="final-score">0</p>
+        </div>
+
+        <button onclick="showStartScreen()" class="w-full bg-stone-200 hover:bg-stone-300 text-stone-800 font-bold py-4 rounded-xl transition-colors">
+            タイトルに戻る
+        </button>
+    </div>
+
+    <script>
+        // 単語データ
+        const sourceData = [
+            { word: "absent", meaning: "欠席して" },
+            { word: "accident", meaning: "事故" },
+            { word: "advice", meaning: "助言、アドバイス" },
+            { word: "already", meaning: "すでに" },
+            { word: "choice", meaning: "選択" },
+            { word: "communicate", meaning: "連絡を取り合う、伝える" },
+            { word: "cost", meaning: "（費用が）かかる" },
+            { word: "disappointed", meaning: "がっかりした" },
+            { word: "excuse", meaning: "言い訳、許す" },
+            { word: "expected", meaning: "予期された" },
+            { word: "failed", meaning: "失敗した" },
+            { word: "finally", meaning: "ついに、最後に" },
+            { word: "health", meaning: "健康" },
+            { word: "information", meaning: "情報" },
+            { word: "instead", meaning: "代わりに" },
+            { word: "mistake", meaning: "間違い" },
+            { word: "musical", meaning: "ミュージカル" },
+            { word: "online", meaning: "オンラインの" },
+            { word: "package", meaning: "パッケージ" },
+            { word: "support", meaning: "支持する、支える" },
+            { word: "tour", meaning: "ツアー、旅行" },
+            { word: "truth", meaning: "真実" },
+            { word: "uniform", meaning: "制服" },
+            { word: "wedding", meaning: "結婚式" },
+            { word: "air-conditioning", meaning: "空調" },
+            { word: "although", meaning: "〜だけれども" },
+            { word: "appearance", meaning: "外見" },
+            { word: "attended", meaning: "出席した" },
+            { word: "character", meaning: "性格、特徴" },
+            { word: "client", meaning: "顧客、依頼人" },
+            { word: "concentrate", meaning: "集中する" },
+            { word: "conclusion", meaning: "結論" },
+            { word: "contrary", meaning: "反対の" },
+            { word: "decline", meaning: "断る、辞退する / 衰退する" },
+            { word: "defense", meaning: "防衛" },
+            { word: "defensive", meaning: "守備の" },
+            { word: "destruction", meaning: "破壊" },
+            { word: "directly", meaning: "直接的に" },
+            { word: "documents", meaning: "書類、文書" },
+            { word: "dressmakers", meaning: "仕立て屋" },
+            { word: "election", meaning: "選挙" },
+            { word: "employees", meaning: "従業員" },
+            { word: "essential", meaning: "不可欠な" },
+            { word: "fellow", meaning: "仲間の" },
+            { word: "forecast", meaning: "予報" },
+            { word: "fortunately", meaning: "幸運なことに" },
+            { word: "freeway", meaning: "高速道路" },
+            { word: "general", meaning: "一般的な" },
+            { word: "government", meaning: "政府" },
+            { word: "guilty", meaning: "有罪の" },
+            { word: "humankind", meaning: "人類" },
+            { word: "inconvenient", meaning: "不便な" },
+            { word: "inevitable", meaning: "避けられない" },
+            { word: "intending", meaning: "意図している" },
+            { word: "lately", meaning: "最近" },
+            { word: "merged", meaning: "合併した" },
+            { word: "neighborhood", meaning: "近所" },
+            { word: "nuclear", meaning: "核の" },
+            { word: "occur", meaning: "起こる" },
+            { word: "occurred", meaning: "起こった" },
+            { word: "offer", meaning: "申し出、提供する" },
+            { word: "otherwise", meaning: "さもなければ" },
+            { word: "ought", meaning: "〜すべきである" },
+            { word: "patient", meaning: "忍耐強い / 患者" },
+            { word: "position", meaning: "立場、位置" },
+            { word: "postponed", meaning: "延期された" },
+            { word: "presidential", meaning: "大統領の" },
+            { word: "prevented", meaning: "妨げた、防いだ" },
+            { word: "pride", meaning: "誇り" },
+            { word: "professor", meaning: "教授" },
+            { word: "realize", meaning: "気づく、実現する" },
+            { word: "realized", meaning: "気づいた" },
+            { word: "regards", meaning: "よろしくという挨拶 / 見なす" },
+            { word: "regrettable", meaning: "残念な" },
+            { word: "remains", meaning: "残り物、遺跡 / 残る" },
+            { word: "selection", meaning: "選択" },
+            { word: "separate", meaning: "分ける、別々の" },
+            { word: "source", meaning: "源" },
+            { word: "survived", meaning: "生き残った" },
+            { word: "talent", meaning: "才能" },
+            { word: "technical", meaning: "技術的な" },
+            { word: "therefore", meaning: "それゆえに" },
+            { word: "totally", meaning: "完全に" },
+            { word: "trust", meaning: "信頼する" },
+            { word: "yacht", meaning: "ヨット" }
+        ];
+
+        // ゲーム状態
+        let state = {
+            wordsPool: [],
+            currentWord: null,
+            choices: [],
+            score: 0,
+            lives: 3,
+            isProcessing: false // 判定重複防止フラグ
+        };
+
+        const elements = {
+            mainHeader: document.getElementById('main-header'),
+            startScreen: document.getElementById('start-screen'),
+            gameScreen: document.getElementById('game-screen'),
+            resultScreen: document.getElementById('result-screen'),
+            wordContainer: document.getElementById('falling-word-container'),
+            choicesContainer: document.getElementById('choices-container'),
+            scoreDisplay: document.getElementById('score-display'),
+            livesDisplay: document.getElementById('lives-display'),
+            feedbackOverlay: document.getElementById('feedback-overlay'),
+            feedbackText: document.getElementById('feedback-text'),
+            feedbackCorrectAnswer: document.getElementById('feedback-correct-answer'),
+            finalScore: document.getElementById('final-score'),
+            resultTitle: document.getElementById('result-title'),
+            resultMessage: document.getElementById('result-message')
+        };
+
+        // 配列シャッフル
+        function shuffleArray(array) {
+            const arr = [...array];
+            for (let i = arr.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [arr[i], arr[j]] = [arr[j], arr[i]];
+            }
+            return arr;
+        }
+
+        // 初期画面表示
+        function showStartScreen() {
+            elements.mainHeader.classList.remove('hidden');
+            elements.startScreen.classList.remove('hidden');
+            elements.gameScreen.classList.add('hidden');
+            elements.resultScreen.classList.add('hidden');
+        }
+
+        // ゲーム開始
+        function startGame() {
+            state.score = 0;
+            state.lives = 3;
+            // 全データをシャッフルしてプールを作成（重複せずに出し切る）
+            state.wordsPool = shuffleArray(sourceData);
+            
+            updateStatusUI();
+            
+            // スペース確保のため、ゲーム中はヘッダーを隠す
+            elements.mainHeader.classList.add('hidden');
+            elements.startScreen.classList.add('hidden');
+            elements.resultScreen.classList.add('hidden');
+            elements.gameScreen.classList.remove('hidden');
+
+            // 最初の問題へ
+            nextWord();
+        }
+
+        // 次の単語を出題
+        function nextWord() {
+            // プールが空ならゲームクリア
+            if (state.wordsPool.length === 0) {
+                gameClear();
+                return;
+            }
+
+            // 状態リセット
+            state.isProcessing = false;
+            elements.wordContainer.classList.add('hidden');
+            elements.wordContainer.classList.remove('paused');
+            
+            // アニメーションをリセットするために要素をクローンして置き換える技
+            const newWordContainer = elements.wordContainer.cloneNode(true);
+            elements.wordContainer.parentNode.replaceChild(newWordContainer, elements.wordContainer);
+            elements.wordContainer = newWordContainer;
+
+            // 落下イベントのリスナーを登録 (一番下まで到達＝2秒経過)
+            elements.wordContainer.addEventListener('animationend', handleTimeout);
+
+            // 単語を取得
+            state.currentWord = state.wordsPool.pop();
+            elements.wordContainer.innerText = state.currentWord.word;
+
+            // 選択肢の生成
+            generateChoices();
+            renderChoices();
+
+            // アニメーション開始
+            elements.wordContainer.classList.remove('hidden');
+        }
+
+        // 選択肢を生成 (正解1つ + ランダム不正解3つ)
+        function generateChoices() {
+            const correctChoice = { meaning: state.currentWord.meaning, isCorrect: true };
+            
+            // 正解以外の単語リストを作成
+            let wrongPool = sourceData.filter(item => item.word !== state.currentWord.word);
+            wrongPool = shuffleArray(wrongPool);
+
+            // 不正解を3つ選ぶ
+            let choices = [correctChoice];
+            for (let i = 0; i < 3; i++) {
+                if (wrongPool[i]) {
+                    choices.push({ meaning: wrongPool[i].meaning, isCorrect: false });
+                }
+            }
+
+            // 選択肢をシャッフル
+            state.choices = shuffleArray(choices);
+        }
+
+        // 選択肢ボタンの描画
+        function renderChoices() {
+            elements.choicesContainer.innerHTML = '';
+            state.choices.forEach((choice, index) => {
+                const btn = document.createElement('button');
+                // 高さを100%にしてグリッドを埋める
+                btn.className = 'choice-btn h-full w-full bg-white border-2 border-stone-200 hover:border-blue-400 text-stone-700 font-bold px-2 rounded-xl shadow-sm text-xs sm:text-sm flex items-center justify-center break-words leading-tight';
+                btn.innerText = choice.meaning;
+                btn.onclick = () => handleAnswer(index);
+                elements.choicesContainer.appendChild(btn);
+            });
+        }
+
+        // ユーザーが解答を選択した時の処理
+        function handleAnswer(index) {
+            // すでに処理済み（タイムアウト直後など）なら無視
+            if (state.isProcessing) return;
+            state.isProcessing = true;
+
+            // アニメーションを一時停止
+            elements.wordContainer.classList.add('paused');
+
+            const isCorrect = state.choices[index].isCorrect;
+
+            if (isCorrect) {
+                // 正解
+                state.score++;
+                showFeedback("⭕", "text-green-500");
+            } else {
+                // 不正解 (ライフ減)
+                state.lives--;
+                // 正解の文字列を取得して渡す
+                const correctChoice = state.choices.find(c => c.isCorrect).meaning;
+                showFeedback("❌", "text-red-500", correctChoice);
+            }
+
+            updateStatusUI();
+
+            // 1.5秒後に次へ (答えを確認する時間を確保)
+            setTimeout(checkNextStep, 1500);
+        }
+
+        // 時間切れ（下まで到達）した時の処理
+        function handleTimeout() {
+            // すでにボタンを押して処理済みなら無視
+            if (state.isProcessing) return;
+            state.isProcessing = true;
+
+            // ライフ減
+            state.lives--;
+            // 正解の文字列を取得して渡す
+            const correctChoice = state.choices.find(c => c.isCorrect).meaning;
+            showFeedback("⏳", "text-orange-500", correctChoice);
+            updateStatusUI();
+
+            // 1.5秒後に次へ (答えを確認する時間を確保)
+            setTimeout(checkNextStep, 1500);
+        }
+
+        // フィードバックの表示
+        function showFeedback(text, colorClass, correctAnswer = null) {
+            elements.feedbackText.innerText = text;
+            elements.feedbackText.className = `text-7xl font-black drop-shadow-md ${colorClass}`;
+            
+            if (correctAnswer) {
+                elements.feedbackCorrectAnswer.innerText = `正解: ${correctAnswer}`;
+                elements.feedbackCorrectAnswer.classList.remove('opacity-0');
+            } else {
+                elements.feedbackCorrectAnswer.classList.add('opacity-0');
+            }
+
+            elements.feedbackOverlay.classList.remove('opacity-0');
+            elements.feedbackOverlay.classList.add('opacity-100');
+
+            setTimeout(() => {
+                elements.feedbackOverlay.classList.remove('opacity-100');
+                elements.feedbackOverlay.classList.add('opacity-0');
+            }, 1200); // 表示時間を少し長めに (1.2秒)
+        }
+
+        // UIの更新 (ライフ・偏差値)
+        function updateStatusUI() {
+            elements.scoreDisplay.innerText = state.score;
+            
+            // ライフを縦方向の<div>要素として生成
+            let heartsHtml = '';
+            for (let i = 0; i < Math.max(0, state.lives); i++) {
+                heartsHtml += '<div>❤️</div>';
+            }
+            if (state.lives <= 0) {
+                heartsHtml = '<div>💔</div>';
+            }
+            elements.livesDisplay.innerHTML = heartsHtml;
+        }
+
+        // ライフを確認し、ゲームオーバーか次の問題か判定
+        function checkNextStep() {
+            if (state.lives <= 0) {
+                gameOver();
+            } else {
+                nextWord();
+            }
+        }
+
+        // ゲームオーバー処理
+        function gameOver() {
+            elements.gameScreen.classList.add('hidden');
+            elements.resultScreen.classList.remove('hidden');
+            elements.mainHeader.classList.remove('hidden');
+            
+            elements.resultTitle.innerText = "Game Over";
+            elements.resultTitle.classList.replace('text-yellow-500', 'text-stone-800');
+            elements.resultMessage.innerText = "ライフがなくなりました。";
+            elements.finalScore.innerText = state.score;
+        }
+
+        // 全問クリア処理
+        function gameClear() {
+            elements.gameScreen.classList.add('hidden');
+            elements.resultScreen.classList.remove('hidden');
+            elements.mainHeader.classList.remove('hidden');
+            
+            elements.resultTitle.innerText = "Perfect Clear!";
+            elements.resultTitle.classList.replace('text-stone-800', 'text-yellow-500');
+            elements.resultMessage.innerText = "すべての単語をクリアしました！素晴らしい！";
+            elements.finalScore.innerText = state.score;
+        }
+
+    </script>
+</body>
+</html>
